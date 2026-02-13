@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>District FH Tracker</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap');
+        body { font-family: 'Inter', sans-serif; -webkit-tap-highlight-color: transparent; }
+        .tab-active { background-color: #10b981; color: white; box-shadow: 0 10px 15px -3px rgba(16, 185, 129, 0.3); }
+        .tab-inactive { color: #64748b; }
+        input:focus, select:focus { border-color: #10b981; outline: none; }
+        .loading-shimmer { background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%); background-size: 200% 100%; animation: shimmer 1.5s infinite; }
+        @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 pb-32">
+
+    <!-- Auth Overlay -->
+    <div id="auth-overlay" class="fixed inset-0 bg-slate-900 z-[100] flex items-center justify-center p-6">
+        <div class="w-full max-w-md bg-white rounded-[2.5rem] p-10 shadow-2xl text-center">
+            <div class="w-20 h-20 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-6 text-slate-400">
+                <i data-lucide="lock" class="w-10 h-10"></i>
+            </div>
+            <h1 class="text-2xl font-black text-slate-900 uppercase tracking-tight mb-2">District Portal</h1>
+            <p class="text-slate-500 text-sm font-bold mb-8 uppercase tracking-widest">Enter District Access Code</p>
+            <input type="password" id="access-code" pattern="[0-9]*" inputmode="numeric" placeholder="••••" class="w-full p-5 bg-slate-100 rounded-2xl text-center text-3xl font-black tracking-[0.5em] border-4 border-transparent mb-4 transition-all">
+            <button onclick="checkAuth()" class="w-full bg-slate-900 text-white font-black py-5 rounded-2xl flex items-center justify-center gap-2 hover:bg-slate-800 transition-all uppercase tracking-widest active:scale-95">
+                <i data-lucide="unlock" class="w-5 h-5"></i> Unlock Tracker
+            </button>
+            <p id="auth-error" class="mt-4 text-red-500 font-black text-xs uppercase hidden">Invalid Access Code</p>
+        </div>
+    </div>
+
+    <!-- App Header -->
+    <header class="bg-slate-900 text-white p-5 sticky top-0 z-40 shadow-lg">
+        <div class="max-w-6xl mx-auto flex justify-between items-center">
+            <div class="flex items-center gap-2">
+                <i data-lucide="layout-dashboard" class="w-6 h-6 text-emerald-400"></i>
+                <h1 class="text-xl font-black uppercase tracking-tighter">District FH Tracker</h1>
+            </div>
+            <div class="flex items-center gap-4">
+                <div id="sync-indicator" class="w-3 h-3 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.5)]"></div>
+                <button onclick="logout()" class="text-[10px] font-black text-slate-400 uppercase tracking-widest hover:text-white transition-colors">Log Out</button>
+            </div>
+        </div>
+    </header>
+
+    <main id="app-content" class="max-w-4xl mx-auto p-4">
+        <div id="view-container" class="mt-4"></div>
+    </main>
+
+    <!-- Bottom Navigation -->
+    <nav class="fixed bottom-6 left-1/2 -translate-x-1/2 w-[92%] max-w-sm bg-slate-900/95 backdrop-blur-xl rounded-[2.5rem] p-2 shadow-2xl z-50 border border-white/10">
+        <div class="flex justify-around items-center">
+            <button onclick="switchTab('entry')" id="nav-entry" class="nav-btn flex flex-col items-center py-2 px-6 rounded-3xl transition-all tab-active">
+                <i data-lucide="plus-circle" class="w-6 h-6"></i>
+                <span class="text-[9px] mt-1 font-black uppercase">Add</span>
+            </button>
+            <button onclick="switchTab('stats')" id="nav-stats" class="nav-btn flex flex-col items-center py-2 px-6 rounded-3xl transition-all tab-inactive">
+                <i data-lucide="bar-chart-3" class="w-6 h-6"></i>
+                <span class="text-[9px] mt-1 font-black uppercase">Stats</span>
+            </button>
+            <button onclick="switchTab('logs')" id="nav-logs" class="nav-btn flex flex-col items-center py-2 px-6 rounded-3xl transition-all tab-inactive">
+                <i data-lucide="table" class="w-6 h-6"></i>
+                <span class="text-[9px] mt-1 font-black uppercase">Logs</span>
+            </button>
+        </div>
+    </nav>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getFirestore, collection, doc, setDoc, onSnapshot, deleteDoc, enableIndexedDbPersistence } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+
+        // 1. CONFIGURATION
+        const DISTRICT_ACCESS_CODE = "2024";
+        
+        // Environment Detection: This part is why it works here but not on live.
+        // On a live site, __firebase_config is undefined, so we use a fallback.
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+            apiKey: "", // On live, you might need to create a free Firebase project to get this key
+            authDomain: "district-fh-tracker.firebaseapp.com",
+            projectId: "district-fh-tracker",
+            storageBucket: "district-fh-tracker.appspot.com",
+            messagingSenderId: "12345",
+            appId: "1:12345:web:abcde"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'bambang-tracker-live-01';
+
+        let entries = [];
+        let currentTab = 'entry';
+
+        // 2. AUTHENTICATION
+        window.checkAuth = () => {
+            const code = document.getElementById('access-code').value;
+            if (code === DISTRICT_ACCESS_CODE) {
+                localStorage.setItem('district_authorized', 'true');
+                document.getElementById('auth-overlay').classList.add('hidden');
+                initDataSync();
+            } else {
+                const err = document.getElementById('auth-error');
+                err.classList.remove('hidden');
+                setTimeout(() => err.classList.add('hidden'), 2000);
+            }
+        };
+
+        window.logout = () => {
+            localStorage.removeItem('district_authorized');
+            location.reload();
+        };
+
+        // 3. DATA PERSISTENCE
+        async function initDataSync() {
+            try {
+                await signInAnonymously(auth);
+                const q = collection(db, 'artifacts', appId, 'public', 'data', 'records');
+                
+                onSnapshot(q, (snapshot) => {
+                    entries = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }))
+                        .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+                    
+                    document.getElementById('sync-indicator').classList.replace('bg-red-500', 'bg-emerald-500');
+                    document.getElementById('sync-indicator').classList.add('shadow-[0_0_8px_rgba(16,185,129,0.5)]');
+                    render();
+                }, (err) => {
+                    console.error("Connection Failed:", err);
+                    document.getElementById('sync-indicator').classList.replace('bg-emerald-500', 'bg-red-500');
+                });
+            } catch (err) {
+                console.error("Auth Failure:", err);
+            }
+        }
+
+        // 4. UI LOGIC
+        window.switchTab = (tab) => {
+            currentTab = tab;
+            document.querySelectorAll('.nav-btn').forEach(btn => {
+                btn.classList.remove('tab-active');
+                btn.classList.add('tab-inactive');
+            });
+            const activeBtn = document.getElementById(`nav-${tab}`);
+            if(activeBtn) {
+                activeBtn.classList.add('tab-active');
+                activeBtn.classList.remove('tab-inactive');
+            }
+            render();
+        };
+
+        function render() {
+            const container = document.getElementById('view-container');
+            if (currentTab === 'entry') {
+                container.innerHTML = `
+                    <div class="max-w-xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4">
+                        <div class="bg-white rounded-[2rem] p-8 shadow-sm border border-slate-200">
+                            <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-4">Submitter Info</p>
+                            <div class="grid grid-cols-2 gap-4 mb-4">
+                                <select id="form-branch" class="p-4 rounded-2xl bg-slate-100 font-black cursor-pointer border-2 border-transparent focus:bg-white">
+                                    <option>Bambang 1</option><option>Bambang 2</option><option>Almaguer</option><option>Aritao</option><option>Dupax</option>
+                                </select>
+                                <select id="form-cat" class="p-4 rounded-2xl bg-slate-100 font-black cursor-pointer border-2 border-transparent focus:bg-white">
+                                    <option>Youth</option><option>YSA</option><option>New Member</option>
+                                </select>
+                            </div>
+                            <input type="text" id="form-member" placeholder="Name of Member" class="w-full p-4 rounded-2xl bg-slate-100 font-black border-2 border-transparent focus:bg-white">
+                        </div>
+                        <div class="bg-emerald-600 rounded-[2.5rem] p-8 text-white shadow-xl space-y-4">
+                            <p class="text-[10px] font-black uppercase tracking-widest opacity-60">Entry Details</p>
+                            <input type="text" id="form-ancestor" placeholder="Ancestor Name Brought" class="w-full p-5 rounded-2xl bg-emerald-700/50 border-2 border-emerald-400 text-white font-black text-xl placeholder:text-emerald-300">
+                            <input type="text" id="form-action" placeholder="Action (e.g. Added Memory)" class="w-full p-4 rounded-xl bg-emerald-700/50 border border-emerald-400 text-white font-bold">
+                            <button onclick="saveRecord()" id="save-btn" class="w-full bg-white text-emerald-800 font-black py-5 rounded-2xl shadow-xl active:scale-95 transition-all text-lg uppercase tracking-widest flex justify-center items-center gap-2">
+                                <i data-lucide="save"></i> Save to Cloud
+                            </button>
+                        </div>
+                    </div>
+                `;
+            } else if (currentTab === 'stats') {
+                const total = entries.length;
+                const submitters = new Set(entries.map(e => e.memberName?.toLowerCase().trim())).size;
+                container.innerHTML = `
+                    <div class="max-w-2xl mx-auto space-y-6 animate-in fade-in zoom-in-95">
+                        <div class="bg-slate-900 rounded-[2.5rem] p-8 text-white shadow-2xl text-center">
+                            <p class="text-[10px] font-black text-emerald-400 uppercase tracking-[0.3em] mb-4">District Totals</p>
+                            <div class="grid grid-cols-2 gap-8">
+                                <div><h3 class="text-6xl font-black">${total}</h3><p class="text-[10px] font-black text-slate-400 uppercase mt-2">Unique Names</p></div>
+                                <div><h3 class="text-6xl font-black text-emerald-400">${submitters}</h3><p class="text-[10px] font-black text-slate-400 uppercase mt-2">Submitters</p></div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            } else if (currentTab === 'logs') {
+                container.innerHTML = `
+                    <div class="space-y-6 animate-in fade-in slide-in-from-bottom-4">
+                        <div class="bg-white rounded-[1.5rem] shadow-sm border border-slate-200 overflow-x-auto">
+                            <table class="w-full text-left">
+                                <thead class="bg-slate-50 border-b text-[9px] font-black text-slate-400 uppercase">
+                                    <tr><th class="p-4">Member</th><th class="p-4 text-emerald-600">Name Brought</th><th class="p-4">Action</th><th class="p-4"></th></tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100">
+                                    ${entries.map(e => `
+                                        <tr class="text-xs font-bold text-slate-600">
+                                            <td class="p-4 font-black text-slate-800">${e.memberName}<span class="block text-[8px] text-slate-400 font-black">${e.branch}</span></td>
+                                            <td class="p-4 text-emerald-600 font-black">${e.ancestorName}</td>
+                                            <td class="p-4">${e.additionalAction || '-'}</td>
+                                            <td class="p-4 text-right"><button onclick="deleteRow('${e.id}')" class="text-slate-200 hover:text-red-500 transition-colors p-2"><i data-lucide="trash-2" class="w-4 h-4"></i></button></td>
+                                        </tr>
+                                    `).join('')}
+                                    ${entries.length === 0 ? '<tr><td colspan="4" class="p-10 text-center font-bold text-slate-300">No records found yet.</td></tr>' : ''}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                `;
+            }
+            if(window.lucide) lucide.createIcons();
+        }
+
+        window.saveRecord = async () => {
+            const member = document.getElementById('form-member').value;
+            const ancestor = document.getElementById('form-ancestor').value;
+            const btn = document.getElementById('save-btn');
+            
+            if (!member || !ancestor) return alert('Please enter both Member and Ancestor name.');
+            
+            btn.disabled = true;
+            btn.innerHTML = `<i data-lucide="refresh-cw" class="animate-spin"></i> Saving...`;
+            lucide.createIcons();
+
+            try {
+                const docId = Date.now().toString();
+                await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'records', docId), {
+                    timestamp: new Date().toISOString(),
+                    branch: document.getElementById('form-branch').value,
+                    category: document.getElementById('form-cat').value,
+                    memberName: member,
+                    ancestorName: ancestor,
+                    additionalAction: document.getElementById('form-action').value
+                });
+                document.getElementById('form-ancestor').value = '';
+                document.getElementById('form-action').value = '';
+                alert('Saved successfully!');
+            } catch (e) {
+                console.error(e);
+                alert('Connection error. Data not saved.');
+            } finally {
+                render();
+            }
+        };
+
+        window.deleteRow = async (id) => {
+            if (confirm('Delete this entry forever?')) {
+                try {
+                    await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'records', id));
+                } catch(e) { alert('Delete failed.'); }
+            }
+        };
+
+        // 5. INITIALIZATION
+        window.addEventListener('load', () => {
+            if (localStorage.getItem('district_authorized') === 'true') {
+                document.getElementById('auth-overlay').classList.add('hidden');
+                initDataSync();
+            }
+            if(window.lucide) lucide.createIcons();
+            render();
+        });
+    </script>
+</body>
+</html>
